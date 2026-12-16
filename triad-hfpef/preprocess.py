@@ -102,13 +102,15 @@ def preprocess_cine_array(
 ) -> tf.Tensor:
   """Preprocesses a single `(N, H, W)` cine into `(image_count, 224, 224, 3)`.
 
-  Matches the exact TRIAD-CMR training and UK Biobank inference pipeline:
+  Matches the exact training and UK Biobank inference pipeline of the `v3` and
+  `v2` TRIAD-CMR checkpoints:
   1. Computes global `cine_min` and `cine_max` across **all `N` frames** of the
      full cine (before frame subsampling).
   2. Selects `image_count` evenly spaced frames via `get_cine_frame_indices`.
   3. Normalizes pixel intensities to `[0, 1]` `float32` using `cine_min` and
-     `cine_max`. (Do not rescale to `[-1, 1]` here; `resnet50v2_cine` rescales
-     `[0, 1]` to `[-1, 1]` internally.)
+     `cine_max`. (Do not rescale to `[-1, 1]` here: `resnet50v2` takes `[0, 1]`
+     inputs as is, and `resnet50v2_cine` rescales `[0, 1]` to `[-1, 1]`
+     internally.)
   4. Converts single-channel grayscale frames to 3-channel RGB via
      `tf.image.grayscale_to_rgb`.
   5. Resizes to `(image_size, image_size)` while preserving aspect ratio using
@@ -205,7 +207,7 @@ def predict_hfpef(
       batched tensor/array of shape `(N, image_count, 224, 224, 3)`.
     batch_size: Maximum number of patients per forward pass.
     num_targets: Number of label input tensors expected by `model` (`1` for the
-      released TRIAD-CMR checkpoint).
+      released TRIAD-CMR checkpoints).
 
   Returns:
     1D `np.float32` array of predicted HFpEF probabilities of shape `(N,)`.

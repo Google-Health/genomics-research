@@ -19,9 +19,9 @@ the companion models can be found at:
 
 ## Contents
 
-*   `models.py`: TensorFlow/Keras model definitions, including `resnet50v2_cine`
-    (used for the updated TRIAD-CMR checkpoint) and the legacy `resnet50v2`
-    architecture.
+*   `models.py`: TensorFlow/Keras model definitions, including `resnet50v2`
+    (used for the current TRIAD-CMR checkpoint) and `resnet50v2_cine` (used for
+    the earlier `v2` checkpoint).
 *   `preprocess.py`: Standalone CMR DICOM cine preprocessing and batched
     inference utilities matching the exact TRIAD-CMR training and UK Biobank
     inference pipeline.
@@ -49,28 +49,30 @@ pip install -r requirements.txt
 
 ## Model Architecture & Pretrained Checkpoint
 
-The updated **TRIAD-CMR** model (`models.resnet50v2_cine`) predicts an HFpEF
+The current **TRIAD-CMR** model (`models.resnet50v2`) predicts an HFpEF
 probability in `(0, 1)` from **24 long-axis CMR frames per study** (`8` evenly
 spaced frames across the cardiac cycle from each of `3` views: `LAX 4CH`,
 `LAX 3CH`, and `LAX 2CH`):
 
-*   **Input rescaling**: Expects `[0, 1]` `float32` image tensors of shape
-    `(batch_size, 24, 224, 224, 3)` and rescales them internally to `[-1, 1]`
-    via a built-in `Rescaling(scale=2.0, offset=-1.0)` layer.
+*   **Input**: Expects `[0, 1]` `float32` image tensors of shape
+    `(batch_size, 24, 224, 224, 3)` and passes them to the backbone as is,
+    without rescaling them internally.
 *   **Shared ResNet50V2 backbone**: Applies ImageNet-pretrained
-    `tf.keras.applications.ResNet50V2(include_top=False, pooling='avg')` across
-    all 24 frames simultaneously via `TimeDistributed`, producing a
-    `2,048`-dimensional pooled convolutional feature vector per frame.
-*   **Frame projection & aggregation (`frame_aggregation='concat'`)**: Applies
-    dropout (`0.5`), projects each frame's `2,048`-d vector to `256` dimensions
-    with a shared ReLU dense layer, flattens all `24 × 256 = 6,144` features to
-    preserve view and cardiac-phase ordering, applies dropout (`0.5`), and
+    `tf.keras.applications.ResNet50V2(include_top=True)` to each of the 24
+    frames with shared weights, producing the `1,000`-dimensional output of its
+    softmax classification layer per frame.
+*   **Frame aggregation**: Concatenates all `24 × 1,000 = 24,000` per-frame
+    outputs in frame order to preserve view and cardiac-phase ordering, and
     outputs the predicted HFpEF probability through a sigmoid `Dense(1)` head.
 
 Pretrained SavedModel checkpoints are hosted on Google Cloud Storage under
 [`gs://brain-genomics-public/research/triad-hfpef/model_checkpoint`](https://console.cloud.google.com/storage/browser/brain-genomics-public/research/triad-hfpef/model_checkpoint).
-The `resnet50v2_cine` checkpoint described above is in `v2/` (see
+The `resnet50v2` checkpoint described above is in `v3/` (see
 [`model_checkpoint/README.md`](model_checkpoint/README.md)).
+
+To use the earlier `resnet50v2_cine` checkpoint instead, download `v2/` in place
+of `v3/` in the Quickstart below. It takes the same inputs, so the preprocessing
+and inference steps are unchanged.
 
 --------------------------------------------------------------------------------
 
@@ -89,9 +91,9 @@ views**, concatenated along the frame axis in **this exact order**:
 2.  **LAX 3-chamber (`LAX 3CH`)** — frames `8..15`
 3.  **LAX 2-chamber (`LAX 2CH`)** — frames `16..23`
 
-Because `frame_aggregation='concat'` flattens the 24 per-frame feature vectors
-before the final dense layer, changing the view order changes which weights are
-applied to each view.
+Because the model concatenates the 24 per-frame output vectors before the final
+dense layer, changing the view order changes which weights are applied to each
+view.
 
 *   **Common DICOM `SeriesDescription` examples**:
     *   Clinical scanners: `4CH FIESTA BH`, `CINE 4CH TRUFISP` (`LAX 4CH`);
@@ -153,8 +155,9 @@ while uniform spacing across `[0, N)` captures both systole and diastole.
     ```
 
     *(Important: keep pixel values in `[0, 1]`. Do **not** rescale to `[-1, 1]`
-    yourself — `resnet50v2_cine` applies `Rescaling(scale=2.0, offset=-1.0)`
-    inside the model.)*
+    yourself — the `resnet50v2` checkpoint was trained directly on `[0, 1]`
+    inputs, and `resnet50v2_cine` (the `v2/` checkpoint) applies
+    `Rescaling(scale=2.0, offset=-1.0)` inside the model.)*
 2.  **Convert grayscale to 3-channel RGB** by repeating the channel dimension
     (`tf.image.grayscale_to_rgb`), yielding shape `(8, H, W, 3)`.
 3.  **Resize to `224 × 224` with aspect-ratio-preserving zero-padding** via
@@ -182,7 +185,7 @@ SavedModel directly (handled automatically by `preprocess.predict_hfpef`).
 ```bash
 mkdir -p ./triad_cmr_ckpt
 gcloud storage cp -r \
-  gs://brain-genomics-public/research/triad-hfpef/model_checkpoint/v2/* \
+  gs://brain-genomics-public/research/triad-hfpef/model_checkpoint/v3/* \
   ./triad_cmr_ckpt/
 ```
 
@@ -229,30 +232,20 @@ probs = preprocess.predict_hfpef(model, patient_tensor)
 
 ## Training From Scratch
 
-To instantiate and train `resnet50v2_cine` on your own dataset of preprocessed
+To instantiate and train `resnet50v2` on your own dataset of preprocessed
 `(24, 224, 224, 3)` tensors and binary or soft `[0, 1]` labels:
 
 ```python
 import tensorflow as tf
 import models
 
-model = models.resnet50v2_cine(
+model = models.resnet50v2(
     image_count=24,
-    view_count=3,
     target_count=1,
     main_target_weight=1.0,
     pretrain_weights='imagenet',
-    frame_aggregation='concat',
-    frame_feature_size=256,
-    dropout_rate=0.5,
 )
-schedule = tf.keras.optimizers.schedules.CosineDecay(
-    initial_learning_rate=0.0,
-    decay_steps=19500,
-    warmup_target=1e-5,
-    warmup_steps=500,
-)
-model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=schedule))
+model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=1e-5))
 
 # Each dataset element is a 1-tuple `((images_batch, labels_batch),)` where
 # `images_batch` has shape `(batch_size, 24, 224, 224, 3)` in `[0, 1]` and

@@ -83,10 +83,18 @@ def resnet50v2(
     pretrain_weights: str | None = 'imagenet',
     name: str = 'resnet50v2',
 ) -> tf.keras.Model:
-  """Legacy ResNet50V2 multi-frame classification model.
+  """ResNet50V2 multi-frame classification model.
 
-  Image inputs must have shape `(batch, image_count, 224, 224, 3)`. Prefer
-  `resnet50v2_cine` for new training and for the updated TRIAD-CMR checkpoint.
+  Each frame is represented by the 1,000-way ImageNet softmax probabilities of a
+  shared `ResNet50V2(include_top=True)` backbone, and the per-frame outputs are
+  concatenated in frame order before the prediction heads. Input pixel
+  intensities in `[0, 1]` are passed to the backbone as is: unlike
+  `resnet50v2_cine`, this model neither rescales its inputs nor applies dropout.
+
+  Image inputs must have shape `(batch, image_count, 224, 224, 3)`. The `v3` and
+  `v1` TRIAD-CMR checkpoints use this model with `image_count=24`
+  (`[LAX 4CH, LAX 3CH, LAX 2CH]`, 8 frames per view); the `v2` checkpoint uses
+  `resnet50v2_cine`.
 
   Args:
     image_count: Total number of frames per input example.
@@ -155,7 +163,7 @@ def resnet50v2_cine(
   """ResNet50V2 cine model using pooled 2,048-d convolutional features.
 
   This model shares the `[image_inputs, *label_inputs]` signature of
-  `resnet50v2` and introduces the following architectural updates:
+  `resnet50v2` and differs from it as follows:
 
   * Each frame is represented by the 2,048-dimensional globally average-pooled
     convolutional features of `ResNet50V2(include_top=False, pooling='avg')`
@@ -169,7 +177,7 @@ def resnet50v2_cine(
 
   Image inputs must have shape `(batch, image_count, 224, 224, 3)`, ordered by
   view first (all frames of view 1 in temporal order, followed by all frames of
-  view 2, etc.). The released TRIAD-CMR checkpoint uses `image_count=24`,
+  view 2, etc.). The `v2` TRIAD-CMR checkpoint uses `image_count=24`,
   `view_count=3` (`[LAX 4CH, LAX 3CH, LAX 2CH]`, 8 frames per view),
   `frame_aggregation='concat'`, `frame_feature_size=256`, and
   `dropout_rate=0.5`.
